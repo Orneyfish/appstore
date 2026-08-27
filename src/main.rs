@@ -3,6 +3,9 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 use libadwaita as adw;
 use adw::prelude::*;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 fn row(package: &package_manager::Package) -> adw::ActionRow {
     let title = package.display.as_deref().unwrap_or(&package.name);
@@ -13,17 +16,27 @@ fn row(package: &package_manager::Package) -> adw::ActionRow {
 }
 
 fn list_page<F>(title: &str, loader: F) -> gtk::Stack
-where F: FnOnce() -> Vec<package_manager::Package> {
+where F: FnOnce() -> Vec<package_manager::Package> + Send + 'static {
     let stack = gtk::Stack::builder().vexpand(true).build();
     let spinner = gtk::Spinner::builder().spinning(true).build();
     stack.add_named(&spinner, Some("loading"));
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build();
     let scroll = gtk::ScrolledWindow::builder().vexpand(true).child(&list).build();
     stack.add_named(&scroll, Some("results"));
-    let packages = loader();
-    for package in packages { list.append(&row(&package)); }
-    stack.set_visible_child_name("results");
-    stack.set_visible_child_name("loading");
+    let result = Arc::new(Mutex::new(None));
+    let result_for_worker = Arc::clone(&result);
+    thread::spawn(move || {
+        *result_for_worker.lock().expect("loader result lock") = Some(loader());
+    });
+    let list_for_poll = list.clone();
+    let stack_for_poll = stack.clone();
+    gtk::glib::timeout_add_local(Duration::from_millis(50), move || {
+        let packages = result.lock().expect("loader result lock").take();
+        let Some(packages) = packages else { return gtk::glib::ControlFlow::Continue; };
+        for package in packages { list_for_poll.append(&row(&package)); }
+        stack_for_poll.set_visible_child_name("results");
+        gtk::glib::ControlFlow::Break
+    });
     let _ = title;
     stack
 }
@@ -50,7 +63,18 @@ fn build_window(app: &adw::Application) {
 fn main() {
     let _ = adw::init();
     let app = adw::Application::builder().application_id("com.orneyfish.AppStore").build();
-    app.connect_startup(|_| { let provider = gtk::CssProvider::new(); provider.load_from_data(theme::css()); if let Some(display) = gtk::gdk::Display::default() { gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION); } });
+    app.connect_startup(|_| {
+        let provider = gtk::CssProvider::new();
+        provider.load_from_data(theme::css());
+        if let Some(display) = gtk::gdk::Display::default() {
+            let icon_theme = gtk::IconTheme::for_display(&display);
+            icon_theme.add_search_path(format!("{}/icons", env!("CARGO_MANIFEST_DIR")));
+            if let Some(home) = std::env::var_os("HOME") {
+                icon_theme.add_search_path(format!("{}/.local/share/appstore/icons", home.to_string_lossy()));
+            }
+            gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
+    });
     app.connect_activate(build_window);
     app.run();
 }

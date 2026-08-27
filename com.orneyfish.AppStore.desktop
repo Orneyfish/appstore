@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=App Store
+Comment=Browse and install pacman and AUR packages
+Exec=/home/orneyfish/Projects/appstore/target/release/appstore
+Icon=com.orneyfish.AppStore
+Terminal=false
+Type=Application
+Categories=System;PackageManager;
+StartupWMClass=com.orneyfish.AppStore
