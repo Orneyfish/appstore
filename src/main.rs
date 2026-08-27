@@ -12,6 +12,16 @@ fn row(package: &package_manager::Package) -> adw::ActionRow {
     let row = adw::ActionRow::builder().title(title).subtitle(if package.description.is_empty() { &package.version } else { &package.description }).build();
     row.add_prefix(&gtk::Label::builder().label(if package.source == "aur" { "AUR" } else { &package.repo }).css_classes(["dim-label", "caption"]).build());
     if let Some(stars) = package_manager::format_stars(package.stars) { row.add_suffix(&gtk::Label::builder().label(stars).css_classes(["dim-label", "caption"]).build()); }
+    let action = if package.installed { "Uninstall" } else { "Install" };
+    let package_name = package.name.clone();
+    let installed = package.installed;
+    let button = gtk::Button::builder().label(action).valign(gtk::Align::Center).build();
+    button.add_css_class(if installed { "destructive-action" } else { "suggested-action" });
+    button.connect_clicked(move |_| {
+        let operation = if installed { "-Rns" } else { "-S" };
+        let _ = package_manager::run_in_terminal(&["paru", operation, &package_name]);
+    });
+    row.add_suffix(&button);
     row
 }
 

@@ -53,6 +53,19 @@ fn run(command: &str, args: &[&str]) -> String {
     Command::new(command).args(args).output().map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default()
 }
 
+pub fn run_in_terminal(args: &[&str]) -> std::io::Result<()> {
+    for terminal in [("kitty", ["--hold", "-e"]), ("alacritty", ["--hold", "-e"])] {
+        if Command::new(terminal.0).arg("--version").output().is_ok() {
+            return Command::new(terminal.0)
+                .args(terminal.1)
+                .args(args)
+                .spawn()
+                .map(|_| ());
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no supported terminal found"))
+}
+
 pub fn search(term: &str) -> Vec<Package> {
     let mut packages = parse_search_output(&run("pacman", &["-Ss", term]), "repo");
     packages.extend(parse_search_output(&run("paru", &["-Ssa", term]), "aur"));
