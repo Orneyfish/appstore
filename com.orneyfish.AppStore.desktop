@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=App Store
 Comment=Browse and install pacman and AUR packages
-Exec=/home/orneyfish/Projects/appstore/target/release/appstore
+Exec=appstore
 Icon=com.orneyfish.AppStore
 Terminal=false
 Type=Application
