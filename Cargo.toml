@@ -1,0 +1,21 @@
+[package]
+name = "appstore"
+version = "0.1.0"
+edition = "2021"
+description = "A GTK4/libadwaita frontend for pacman and the AUR"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+libadwaita = { version = "0.7", features = ["v1_5"] }
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+urlencoding = "2"
+gtk4 = { version = "0.9", package = "gtk4" }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
