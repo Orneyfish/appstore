@@ -40,16 +40,39 @@ pub fn suggested() -> Vec<Package> {
     let path = cache_path();
     let mut cache: std::collections::HashMap<String, CacheEntry> = fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs();
-    let client = reqwest::blocking::Client::new();
-    let mut rate_limited = false;
-    for (_, repo, _, _) in CURATED {
-        let stale = cache.get(*repo).map(|entry| now.saturating_sub(entry.fetched_at) > CACHE_TTL).unwrap_or(true);
-        if stale && !rate_limited {
-            match client.get(format!("https://api.github.com/repos/{repo}")).header("User-Agent", "appstore-gtk-app").send() {
-                Ok(response) if response.status().as_u16() == 403 || response.status().as_u16() == 429 => rate_limited = true,
-                Ok(response) => { cache.insert((*repo).into(), CacheEntry { stars: response.json::<serde_json::Value>().ok().and_then(|data| data["stargazers_count"].as_u64()), fetched_at: now }); },
-                Err(_) => {},
-            };
+    let stale_repos: Vec<&str> = CURATED.iter()
+        .map(|(_, repo, _, _)| *repo)
+        .filter(|repo| cache.get(*repo).map(|entry| now.saturating_sub(entry.fetched_at) > CACHE_TTL).unwrap_or(true))
+        .collect();
+    // Fetch stale repos concurrently instead of one request at a time; a slow/unresponsive
+    // GitHub API otherwise blocked the whole "Suggested" tab for many seconds on launch.
+    // Share a single client: each blocking::Client spins up its own Tokio runtime, so
+    // building one per thread was burning multiple seconds of CPU on every launch.
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(4))
+        .build()
+        .unwrap_or_else(|_| reqwest::blocking::Client::new());
+    let rate_limited = std::sync::atomic::AtomicBool::new(false);
+    let fetched: Vec<(&str, Option<u64>)> = std::thread::scope(|scope| {
+        stale_repos.iter().map(|repo| {
+            let rate_limited = &rate_limited;
+            let client = &client;
+            scope.spawn(move || {
+                if rate_limited.load(std::sync::atomic::Ordering::Relaxed) { return (*repo, None); }
+                match client.get(format!("https://api.github.com/repos/{repo}")).header("User-Agent", "appstore-gtk-app").send() {
+                    Ok(response) if response.status().as_u16() == 403 || response.status().as_u16() == 429 => {
+                        rate_limited.store(true, std::sync::atomic::Ordering::Relaxed);
+                        (*repo, None)
+                    }
+                    Ok(response) => (*repo, response.json::<serde_json::Value>().ok().and_then(|data| data["stargazers_count"].as_u64())),
+                    Err(_) => (*repo, None),
+                }
+            })
+        }).collect::<Vec<_>>().into_iter().filter_map(|handle| handle.join().ok()).collect()
+    });
+    for (repo, stars) in fetched {
+        if stars.is_some() || !rate_limited.load(std::sync::atomic::Ordering::Relaxed) {
+            cache.insert(repo.into(), CacheEntry { stars, fetched_at: now });
         }
     }
     if let Some(parent) = path.parent() { let _ = fs::create_dir_all(parent); }
